@@ -1,5 +1,7 @@
 # Suyori Trakt Library Sync Plugin
 
+> **Status:** Pre-alpha plugin — paused pending Milestone 1. Verified against loopback mocks only; idempotent `/sync/history` push deduplication, rating removal, and web OAuth refresh `redirect_uri` handling are tracked for post-Milestone 1. See [issue #1](https://github.com/suyori-project/plugin-library-trakt/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+
 Official Trakt v2 library synchronization plugin for [Suyori](https://github.com/suyori-project), licensed under `AGPL-3.0-or-later`.
 
 `suyori-plugin-library-trakt` bridges Trakt's REST API v2 and OAuth 2.0 linking flow to Suyori's `LibraryPluginService` ConnectRPC contract for the `Show` and `Movie` domains.
