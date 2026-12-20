@@ -261,6 +261,7 @@ impl Account<'_> {
                 failures.push(item.external_id.value.clone());
             } else {
                 item.remote_entry_id = key.1.to_string();
+                item.clear_score |= item.score_normalized == Some(0);
                 item.score_normalized = item
                     .score_normalized
                     .and_then(normalized_score_to_trakt_rating)

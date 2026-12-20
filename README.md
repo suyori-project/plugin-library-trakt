@@ -24,7 +24,7 @@ Existing deployments can still supply `TRAKT_CLIENT_SECRET_FILE` as a mounted `f
 
 - Watched movies, individual show episodes including specials, watchlist entries and whole-number ratings from 1 to 10. Standalone ratings have no inferred watch status.
 - Statuses are limited to watching, completed and plan to watch. Show updates require explicit season and episode numbers for watched history. Repeated pushes compare all pages of existing plays before adding missing ones. Upserts never erase previous plays to force a downgrade.
-- Clearing a rating removes just that rating. Deleting a library item removes the rating, watchlist entry and watch history, including prior plays.
+- An omitted score on an update leaves the rating unchanged. Set `clear_score` to remove just the rating. An unrated title in a complete snapshot carries the same flag. Deleting a library item removes the rating, watchlist entry and watch history, including prior plays.
 - Trakt supports an activity watermark. Both listing RPCs return snapshots. Collect all pages before comparing for deletions. Discard an incomplete snapshot and restart if it changes. Respect `Retry-After` when the provider asks for a delay.
 
 ## Verification

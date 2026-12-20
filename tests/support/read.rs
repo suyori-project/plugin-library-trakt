@@ -41,6 +41,8 @@ async fn real_progress_and_all_paged_collections_are_merged_by_id() {
     assert_eq!(entries[0]["progressCount"], 3);
     assert_eq!(entries[0]["scoreNormalized"], 80);
     assert_eq!(entries[1]["scoreNormalized"], 90);
+    assert!(entries[1].get("clearScore").is_none());
+    assert_eq!(entries[2]["clearScore"], true);
     assert_eq!(entries[1]["status"], "WATCH_STATUS_COMPLETED");
     assert_eq!(entries[1]["progressCount"], 3);
     assert_eq!(
@@ -165,4 +167,51 @@ async fn partial_pages_changes_and_malformed_responses_never_emit_a_cursor() {
     assert_eq!(fresh["isFullSnapshot"], true);
     assert_eq!(fresh["nextCursor"], STAMP);
     assert!(!w.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_rating_is_only_authoritative_after_all_pages_and_a_stable_watermark() {
+    let w = Wire::new().await;
+    let rated =
+        |id: u64| json!({"rated_at":STAMP,"movie":{"ids":{"trakt":id}},"type":"movie","rating":7});
+    for pass in 0..3 {
+        activity(&w);
+        w.page(json!([movie(12)]), 1, 1, 1);
+        w.queue(200, json!([]));
+        match pass {
+            0 => {
+                w.page(json!([rated(10)]), 1, 2, 2);
+                w.page(json!([rated(12)]), 2, 2, 2);
+                activity(&w);
+            }
+            1 => {
+                w.page(json!([rated(10)]), 1, 2, 2);
+                w.queue(503, json!({}));
+            }
+            _ => {
+                w.page(json!([rated(10)]), 1, 1, 1);
+                activity(&w);
+            }
+        }
+        let result = w.delta(MOVIE, "", "").await;
+        match pass {
+            0 => {
+                assert_eq!(result["upserted"][1]["scoreNormalized"], 70);
+                assert!(result["upserted"][1].get("clearScore").is_none());
+            }
+            1 => {
+                assert_eq!(result["code"], "unavailable");
+                assert!(result.get("upserted").is_none() && result.get("nextCursor").is_none());
+            }
+            _ => {
+                let unrated = &result["upserted"][1];
+                assert_eq!(unrated["externalId"]["value"], "12");
+                assert_eq!(unrated["clearScore"], true);
+                assert!(unrated.get("scoreNormalized").is_none());
+                assert_eq!(result["upserted"][0]["scoreNormalized"], 70);
+                assert!(result["upserted"][0].get("clearScore").is_none());
+            }
+        }
+        assert!(w.calls().iter().all(|call| call.profile == "a"));
+    }
 }
