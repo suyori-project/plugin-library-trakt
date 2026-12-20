@@ -96,6 +96,12 @@ impl Account<'_> {
             return Err(changed());
         }
 
+        // Only a complete, stable ratings collection can confirm that a
+        // watched or watchlisted title no longer has a rating.
+        for entry in entries.values_mut() {
+            entry.clear_score = entry.score_normalized.is_none();
+        }
+
         // A remote collection can change between RPCs and the service can
         // restart. Bind the offset to the caller and complete, sorted snapshot.
         let mut hash = Context::new(&SHA256);

@@ -123,6 +123,8 @@ async fn watchlist_and_scores_handle_removal_and_partial_refusal_by_domain() {
     )
     .await;
     assert_eq!(out["saved"][0]["scoreNormalized"], 90);
+    assert!(out["saved"][0].get("clearScore").is_none());
+    assert_eq!(out["saved"][1]["clearScore"], true);
     assert_eq!(out["saved"][1]["externalId"]["value"], "9");
     assert_eq!(out["failedExternalIds"], json!(["8"]));
     let calls = w.calls();
@@ -226,4 +228,28 @@ async fn aliases_are_resolved_before_the_history_diff_and_outages_never_trigger_
     let calls = w.calls();
     assert_eq!(calls[0].path, "/search/tmdb/222");
     assert!(calls.iter().all(|call| call.path != "/sync/history"));
+}
+
+#[tokio::test]
+async fn absent_and_zero_scores_have_distinct_write_acknowledgements() {
+    let w = Wire::new().await;
+    history(&w, json!([movie(4)]));
+    w.queue(200, json!({"deleted":{"movies":1},"not_found":{}}));
+    let result = upsert(
+        &w,
+        json!([
+            {"externalId":key(MOVIE,4),"status":"WATCH_STATUS_COMPLETED"},
+            {"externalId":key(MOVIE,5),"scoreNormalized":0}
+        ]),
+    )
+    .await;
+    let saved = result["saved"].as_array().expect("saved entries");
+    assert_eq!(saved.len(), 2);
+    assert!(saved[0].get("clearScore").is_none());
+    assert_eq!(saved[1]["clearScore"], true);
+    assert!(saved[1].get("scoreNormalized").is_none());
+    let calls = w.calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[3].path, "/sync/ratings/remove");
+    assert_eq!(calls[3].data, json!({"movies":[{"ids":{"trakt":5}}]}));
 }
