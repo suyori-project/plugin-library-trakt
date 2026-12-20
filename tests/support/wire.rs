@@ -10,7 +10,10 @@ use axum::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
-    process::{Child, Command, Stdio},
+    io::{BufRead, BufReader},
+    net::SocketAddr,
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -92,6 +95,36 @@ async fn respond(
     )
 }
 
+// The service owns the port from the moment it is allocated. A TCP probe
+// on a port released by the test could reach another parallel fixture.
+fn bound_address(output: ChildStdout) -> tokio::sync::oneshot::Receiver<SocketAddr> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut sender = Some(sender);
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            // Drain stdout for the lifetime of the child, without logging it.
+            if sender.is_none() {
+                continue;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let fields = &event["fields"];
+            if fields["message"] == "suyori plugin listening"
+                && let Some(addr) = fields["addr"]
+                    .as_str()
+                    .and_then(|a| a.parse::<SocketAddr>().ok())
+                && addr.ip().is_loopback()
+                && addr.port() != 0
+                && let Some(tx) = sender.take()
+            {
+                let _ = tx.send(addr);
+            }
+        }
+    });
+    receiver
+}
+
 struct Service {
     child: Child,
     container: Option<String>,
@@ -145,17 +178,19 @@ impl Wire {
 
     pub async fn restart(&mut self) {
         drop(self.service.take());
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .expect("loopback")
-            .local_addr()
-            .expect("service address");
-        let name = format!("trakt-test-{}-{}", std::process::id(), addr.port());
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "trakt-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
         let config = [
             (
                 "TRAKT_OAUTH_AUTHORIZE_URL",
                 format!("{}/oauth/authorize", self.fixture),
             ),
-            ("SUYORI_LISTEN_ADDR", addr.to_string()),
+            ("SUYORI_LISTEN_ADDR", "127.0.0.1:0".to_owned()),
+            ("TOKIO_WORKER_THREADS", "2".to_owned()),
             ("TRAKT_API_BASE", self.fixture.clone()),
             ("TRAKT_CLIENT_ID", "fixture".to_owned()),
         ];
@@ -182,17 +217,18 @@ impl Wire {
             cmd.env_clear().envs(config);
             (cmd, None)
         };
-        let child = cmd.stdout(Stdio::null()).spawn().expect("start service");
+        let mut child = cmd.stdout(Stdio::piped()).spawn().expect("start service");
+        let bound = bound_address(child.stdout.take().expect("piped stdout"));
         self.service = Some(Service { child, container });
+        let addr = tokio::time::timeout(Duration::from_secs(15), bound)
+            .await
+            .expect("service did not announce a listener")
+            .expect("service exited before binding");
         self.endpoint = format!("http://{addr}/suyori.plugin.v1");
-        for _ in 0..150 {
-            if let Ok(ready) = tokio::net::TcpStream::connect(addr).await {
-                drop(ready);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("service did not start");
+        assert_eq!(
+            self.rpc("GetManifest", json!({})).await["manifest"]["id"],
+            "library_trakt"
+        );
     }
 
     pub fn queue(&self, code: u16, data: Value) {
