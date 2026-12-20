@@ -10,9 +10,9 @@ use url::Url;
 /// Default Trakt API v2 base URL.
 pub const DEFAULT_API_BASE: &str = "https://api.trakt.tv";
 /// Default Trakt OAuth 2.0 authorization URL.
-pub const DEFAULT_OAUTH_AUTHORIZE_URL: &str = "https://trakt.tv/oauth/authorize";
-/// Default redirect URI used during refresh token grants if none is configured.
-pub const DEFAULT_OAUTH_REDIRECT_URI: &str = "urn:ietf:wg:oauth:2.0:oob";
+pub const DEFAULT_OAUTH_AUTHORIZE_URL: &str = "https://auth.trakt.tv/oauth/authorize";
+/// No callback is pinned by default. Core supplies the registered URI on every grant.
+pub const DEFAULT_OAUTH_REDIRECT_URI: &str = "";
 /// Default outbound HTTP timeout in milliseconds.
 pub const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 
@@ -26,7 +26,7 @@ pub const ENV_TRAKT_OAUTH_TOKEN_URL: &str = "TRAKT_OAUTH_TOKEN_URL";
 pub const ENV_TRAKT_CLIENT_ID: &str = "TRAKT_CLIENT_ID";
 /// Environment variable specifying the `file://` path to the Trakt OAuth client secret.
 pub const ENV_TRAKT_CLIENT_SECRET_FILE: &str = "TRAKT_CLIENT_SECRET_FILE";
-/// Environment variable configuring the default OAuth redirect URI used for refresh grants.
+/// Environment variable configuring an optional exact match for the registered OAuth URI.
 pub const ENV_TRAKT_OAUTH_REDIRECT_URI: &str = "TRAKT_OAUTH_REDIRECT_URI";
 /// Environment variable configuring outbound HTTP timeout in milliseconds.
 pub const ENV_TRAKT_TIMEOUT_MS: &str = "TRAKT_TIMEOUT_MS";
@@ -74,9 +74,9 @@ pub struct TraktConfig {
     pub oauth_token_url: Option<String>,
     /// Optional Trakt application client ID (used for `trakt-api-key` and OAuth).
     pub client_id: Option<String>,
-    /// Optional Trakt OAuth client secret loaded from a secret file.
+    /// Legacy configuration only. PKCE does not send this value.
     pub client_secret: Option<SecretString>,
-    /// Redirect URI supplied during OAuth refresh token exchanges.
+    /// Optional exact callback pin. An empty value disables the pin.
     pub oauth_redirect_uri: String,
     /// Outbound HTTP timeout.
     pub request_timeout: Duration,
@@ -121,8 +121,14 @@ impl TraktConfig {
         self
     }
 
-    /// Load the Trakt OAuth client secret from a `file://` URI or local path.
+    /// Load the Trakt OAuth client secret from a `file://` URI.
     pub fn with_client_secret_file(mut self, uri_or_path: &str) -> Result<Self, TraktConfigError> {
+        if !uri_or_path.starts_with("file:///") {
+            return Err(TraktConfigError::InvalidUrl {
+                field: ENV_TRAKT_CLIENT_SECRET_FILE,
+                reason: "expected an absolute file URI".into(),
+            });
+        }
         let secret =
             read_secret_file(uri_or_path).map_err(|source| TraktConfigError::SecretRead {
                 field: ENV_TRAKT_CLIENT_SECRET_FILE,
@@ -132,7 +138,7 @@ impl TraktConfig {
         Ok(self)
     }
 
-    /// Configure the redirect URI sent on OAuth refresh token grants.
+    /// Require this exact HTTPS callback on all OAuth grants.
     pub fn with_oauth_redirect_uri(mut self, redirect_uri: impl Into<String>) -> Self {
         self.oauth_redirect_uri = redirect_uri.into();
         self
@@ -200,6 +206,12 @@ impl TraktConfig {
         validate_http_url(ENV_TRAKT_OAUTH_AUTHORIZE_URL, &self.oauth_authorize_url)?;
         let token_url = self.effective_oauth_token_url();
         validate_http_url(ENV_TRAKT_OAUTH_TOKEN_URL, &token_url)?;
+        if !self.oauth_redirect_uri.is_empty() && !valid_callback(&self.oauth_redirect_uri) {
+            return Err(TraktConfigError::InvalidUrl {
+                field: ENV_TRAKT_OAUTH_REDIRECT_URI,
+                reason: "expected a registered HTTPS callback".into(),
+            });
+        }
         Ok(())
     }
 
@@ -237,6 +249,16 @@ fn validate_http_url(field: &'static str, raw: &str) -> Result<Url, TraktConfigE
             });
         }
     }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+        || parsed.query().is_some()
+    {
+        return Err(TraktConfigError::InvalidUrl {
+            field,
+            reason: "endpoint must not include user credentials, query, or fragment".into(),
+        });
+    }
     if parsed.host_str().is_none() {
         return Err(TraktConfigError::InvalidUrl {
             field,
@@ -251,4 +273,24 @@ fn non_empty_env(key: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
+}
+
+pub(crate) fn valid_callback(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    url.scheme() == "https"
+        && !raw.chars().any(char::is_whitespace)
+        && !raw.contains('\\')
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && !matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback() || ip.is_unspecified())
+        && !matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|i| i.is_loopback()))
 }

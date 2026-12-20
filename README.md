@@ -1,40 +1,43 @@
-# Suyori Trakt Library Sync Plugin
+# Suyori Trakt library plugin
 
-> **Status:** Pre-alpha plugin — paused pending Milestone 1. Verified against loopback mocks only; idempotent `/sync/history` push deduplication, rating removal, and web OAuth refresh `redirect_uri` handling are tracked for post-Milestone 1. See [issue #1](https://github.com/suyori-project/plugin-library-trakt/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+This pre-alpha plugin connects Suyori shows and movies to Trakt API v2. It runs as a standalone ConnectRPC service or through the Rust router in a plugin host. Integration with Suyori Core is tracked in [issue #1](https://github.com/suyori-project/plugin-library-trakt/issues/1).
 
-Official Trakt v2 library synchronization plugin for [Suyori](https://github.com/suyori-project), licensed under `AGPL-3.0-or-later`.
+## Linking an account
 
-`suyori-plugin-library-trakt` bridges Trakt's REST API v2 and OAuth 2.0 linking flow to Suyori's `LibraryPluginService` ConnectRPC contract for the `Show` and `Movie` domains.
+Register an HTTPS callback with Trakt and set `TRAKT_CLIENT_ID`. Use a domain you control. The plugin rejects loopback addresses and out-of-band callbacks. Each [PKCE](https://developer.trakt.tv/docs/pkce) sign-in gets its own S256 challenge. No client secret is sent.
 
-## Capabilities
+Core must bind the opaque flow context to the profile, state and callback, keep it private and consume it only once. Exchange and refresh must use the original callback URI. Refresh returns a rotated token pair. Persist both together and retain the linked account handle.
 
-- **Capability-Safe Partial Status Reporting**: Declares only Trakt's native statuses (`Watching`, `Completed`, `Plan to Watch`) and explicitly omits `Paused`, `Rewatching`, and `Dropped` so Suyori Core preserves rich local states without destructive overwrites.
-- **Episode Granularity**: Pulls and pushes per-season, per-episode watch history via `/sync/watched/shows` and `/sync/history`.
-- **Activity Watermarks & Ratings**: Polls `/sync/last_activities` for domain-scoped watermarks, pulls watchlists via `/sync/watchlist/{shows,movies}`, and syncs 10-point ratings via `/sync/ratings`.
-- **OAuth 2.0 Linking & Refresh**: Supports authorization URL construction, code exchange, and refresh token rotation using a `file://`-mounted client secret.
+| Environment variable | Purpose |
+| --- | --- |
+| `TRAKT_CLIENT_ID` | Required Trakt application ID |
+| `TRAKT_OAUTH_REDIRECT_URI` | Optional exact callback restriction for all grants |
+| `SUYORI_LISTEN_ADDR` | Listen address, default `0.0.0.0:8081` |
+| `TRAKT_API_BASE` | API endpoint, default `https://api.trakt.tv` |
+| `TRAKT_OAUTH_AUTHORIZE_URL` | Default `https://auth.trakt.tv/oauth/authorize` |
+| `TRAKT_OAUTH_TOKEN_URL` | Default `{TRAKT_API_BASE}/oauth/token` |
+| `TRAKT_TIMEOUT_MS` | HTTP request timeout, default `10000` milliseconds |
 
-## Configuration
+Existing deployments can still supply `TRAKT_CLIENT_SECRET_FILE` as a mounted `file://` URI. The PKCE flow has no use for this legacy setting.
 
-| Environment Variable | Required | Description |
-| --- | --- | --- |
-| `SUYORI_LISTEN_ADDR` | No | Listen address (default `0.0.0.0:8081`) |
-| `TRAKT_API_BASE` | No | Trakt API v2 base URL (default `https://api.trakt.tv`) |
-| `TRAKT_OAUTH_AUTHORIZE_URL` | No | OAuth authorize endpoint (default `https://trakt.tv/oauth/authorize`) |
-| `TRAKT_OAUTH_TOKEN_URL` | No | OAuth token endpoint (default `{TRAKT_API_BASE}/oauth/token`) |
-| `TRAKT_CLIENT_ID` | No | Trakt application client ID (`trakt-api-key` header and OAuth) |
-| `TRAKT_CLIENT_SECRET_FILE` | No | `file://` path to Trakt OAuth client secret |
-| `TRAKT_OAUTH_REDIRECT_URI` | No | Redirect URI sent on refresh token grants (default `urn:ietf:wg:oauth:2.0:oob`) |
-| `TRAKT_TIMEOUT_MS` | No | Outbound HTTP request timeout in milliseconds (default `10000`) |
+## What syncs
 
-## Documentation & Contracts
+- Watched movies, individual show episodes including specials, watchlist entries and whole-number ratings from 1 to 10. Standalone ratings have no inferred watch status.
+- Statuses are limited to watching, completed and plan to watch. Show updates require explicit season and episode numbers for watched history. Repeated pushes compare all pages of existing plays before adding missing ones. Upserts never erase previous plays to force a downgrade.
+- Clearing a rating removes just that rating. Deleting a library item removes the rating, watchlist entry and watch history, including prior plays.
+- Trakt supports an activity watermark. Both listing RPCs return snapshots. Collect all pages before comparing for deletions. Discard an incomplete snapshot and restart if it changes. Respect `Retry-After` when the provider asks for a delay.
 
-- Operator setup and deployment guides: [`suyori-project/docs`](https://github.com/suyori-project/docs)
-- Wire contracts (`suyori.plugin.v1.LibraryPluginService`): [`suyori-project/contracts`](https://github.com/suyori-project/contracts)
+## Verification
 
-## Building and Testing
+The test suite runs the [SDK conformance checks](https://github.com/suyori-project/sdk-rust) and exercises the standalone service against a loopback provider. [Fixture provenance](tests/fixtures/README.md) covers the captured response and published schemas. Live account linking and writes have not been verified.
 
-```bash
+```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
+cargo-deny check
+podman build -t localhost/suyori-trakt:check .
+SUYORI_TEST_IMAGE=localhost/suyori-trakt:check cargo test --locked --test trakt_wire -- --test-threads=2
 ```
+
+See the [wire contracts](https://github.com/suyori-project/contracts) and [Suyori documentation](https://github.com/suyori-project/docs). Licensed under `AGPL-3.0-or-later`.
