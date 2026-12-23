@@ -170,7 +170,7 @@ impl Record {
                     entry.watched_episodes.push(EpisodeRef {
                         kind: kind.into(),
                         season_number: Some(season),
-                        episode_number: episode,
+                        episode_number: Some(episode),
                         ..Default::default()
                     });
                 }

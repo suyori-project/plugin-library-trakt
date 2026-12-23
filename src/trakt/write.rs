@@ -41,10 +41,11 @@ fn explicit_episodes(entry: &RemoteLibraryEntry) -> Option<Episodes> {
             EnumValue::Known(EpisodeKind::EPISODE_KIND_SPECIAL) if season == 0 => {}
             _ => return None,
         }
-        if episode.episode_number == 0 {
+        let number = episode.episode_number?;
+        if number == 0 {
             return None;
         }
-        episodes.insert((season, episode.episode_number));
+        episodes.insert((season, number));
     }
     if episodes.is_empty() || entry.progress_count as usize > episodes.len() {
         return None;
