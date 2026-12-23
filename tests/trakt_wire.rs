@@ -58,6 +58,24 @@ async fn lifecycle_statuses_and_recovery_are_remote() {
     );
     assert_eq!(cap["supportsEpisodeGranularity"], true);
     assert_eq!(cap["supportsOauthLinking"], true);
+    assert_eq!(cap["nativeIdProvider"], "trakt");
+    assert_eq!(
+        cap["supportedIdProviders"],
+        json!([
+            "trakt",
+            "trakt_id",
+            "imdb",
+            "tmdb",
+            "tvdb",
+            "trakt_slug",
+            "slug",
+            "themoviedb",
+            "thetvdb",
+            "imdb_id",
+            "tmdb_id",
+            "tvdb_id"
+        ])
+    );
     for (status, state) in [
         (200, "HEALTH_STATE_HEALTHY"),
         (401, "HEALTH_STATE_UNHEALTHY"),

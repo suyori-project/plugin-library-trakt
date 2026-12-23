@@ -30,6 +30,24 @@ impl LibraryPluginService for TraktLibraryPlugin {
             supports_oauth_linking: self.api().is_ok_and(|api| api.client_id().is_ok()),
             score_max: 10,
             score_step: 1.0,
+            native_id_provider: "trakt".to_owned(),
+            supported_id_providers: vec![
+                "trakt",
+                "trakt_id",
+                "imdb",
+                "tmdb",
+                "tvdb",
+                "trakt_slug",
+                "slug",
+                "themoviedb",
+                "thetvdb",
+                "imdb_id",
+                "tmdb_id",
+                "tvdb_id",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
             ..Default::default()
         };
 
